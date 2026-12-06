@@ -11,7 +11,7 @@
     "dependencies": {
         "cors": "^2.8.5",
         "express": "^4.18.2",
-        "http-proxy-middleware": "^2.0.6",
+        "http-proxy-middleware": "^2.0.12",
         "picomatch": "^4.0.7"
     },
     "devDependencies": {
