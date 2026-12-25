@@ -97,6 +97,15 @@ function codeInHtml(html) {
     ];
 }
 
+function withoutComments(html) {
+    const [start, ...rest] = html.split('<!--');
+    return start + rest.map((part) => {
+        const end = part.indexOf('-->');
+        if (end < 0) throw new Error('index.html: comment is not closed');
+        return part.slice(end + 3);
+    }).join('');
+}
+
 function randomName(taken) {
     for (;;) {
         const name = `_${crypto.randomBytes(4).toString('hex')}`;
@@ -170,7 +179,7 @@ async function main() {
     results.push(['style.css', css.styles]);
 
     // Line breaks have to stay: scripts that update the page after the install replace whole lines
-    const html = read('index.html').replace(/<!--[\s\S]*?-->/g, '');
+    const html = withoutComments(read('index.html'));
     results.push(['index.html', `${html.split('\n').map((line) => line.trim()).filter(Boolean).join('\n')}\n`]);
 
     // Only written once every file worked
