@@ -34,6 +34,7 @@ Settings for the decoder, history, and advanced deployments.
 - **[Aircraft History & Persistence](docs/CONFIG/HISTORY.md)** (pTracks, Heatmaps, long-term storage)
 - **[Multiple Instances](docs/CONFIG/INSTANCES.md)** (Running concurrent maps/feeds)
 - **[UAT (978 MHz) Setup](docs/CONFIG/UAT.md)** (Secondary receiver configuration)
+- **[Minified Scripts](docs/CONFIG/MINIFY.md)** (Smaller scripts with randomized variable names)
 - **[AIS Marine Tracking](docs/CONFIG/AISCATCHER.md)** (Vessel visualization)
 
 ### Home / receiver location

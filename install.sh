@@ -9,6 +9,7 @@
 
     srcdir=$RUNBASE/readsb
     repo="https://github.com/Jxck-S/retar"
+    minify_default="${MINIFY_JS:-no}"
 
     # optional command line options for this install script
     # $1: data source directory
@@ -222,6 +223,16 @@
     names=""
     otherport=""
 
+    function minifyJS() {
+        # minifyJS $HTMLFOLDER, only changes the files if everything worked
+        if ! command -v node &>/dev/null || ! command -v npm &>/dev/null; then
+            echo "MINIFY_JS needs nodejs (18 or newer) and npm" >&2
+            return 1
+        fi
+        (cd "$gpath/git/minify" && npm ci --ignore-scripts --no-audit --no-fund --loglevel=error </dev/null) || return 1
+        node "$gpath/git/minify/minify.js" "$1" </dev/null
+    }
+
     while read -r srcdir instance
     do
         if [[ -z "$srcdir" || -z "$instance" ]]; then
@@ -242,7 +253,8 @@
         services+=("$service")
         names+="$instance "
 
-        # read per-instance settings (including PAGENAME / DESCRIPTION) if present
+        # read per-instance settings (including PAGENAME / DESCRIPTION / MINIFY_JS) if present
+        MINIFY_JS="$minify_default"
         if [[ -r /etc/default/"$service" ]]; then
             # shellcheck disable=SC1090
             . /etc/default/"$service"
@@ -386,6 +398,10 @@
 
         # Optional: put customIcon.svg in $ipath to override bundled html/images/icon.svg
         bash "$gpath/git/generate_web_icons.sh" "$TMP" "$ipath" || true
+
+        if [[ "$MINIFY_JS" == "yes" ]] && ! minifyJS "$TMP"; then
+            echo "WARNING: could not minify, installing the readable scripts instead" >&2
+        fi
 
         # bust cache for all css and js files
 
