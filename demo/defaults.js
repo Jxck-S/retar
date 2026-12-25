@@ -91,6 +91,10 @@ let SidebarBannerUrl = '';
 // Stylesheet to load when banner is shown (e.g. banner.css). Deployers can override to use their own CSS.
 let SidebarBannerCss = 'banner.css';
 
+// Feature packs: URL of a feature-pack bundle served by this site, e.g. '/features/'. Empty = off.
+// The scripts there run with full access to this page, so only use a source you control.
+let FeaturesUrl = '';
+
 // Aggregator mode: when true, shows credits, default banner, aggregator-selected-bg, and uses aggregator fast-path for backend config. Set true in config.js for aggregator installs.
 let aggregator = false;
 

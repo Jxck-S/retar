@@ -455,6 +455,7 @@ function fetchDone(data) {
         hideErrorBox('#update_error');
 
         if (pendingFetches <= 0 && !tabHidden) {
+            processFeatureAircraft();
             triggerRefresh++;
             checkMovement();
             if (firstFetch) {
@@ -3073,6 +3074,8 @@ function webglInit() {
 }
 
 function ol_map_init() {
+    startFeatures();
+
     // Ensure label styles (labelFill, bgFill, labelStroke*) exist before any plane icons are drawn
     if (typeof setLineWidth === 'function')
         setLineWidth();
@@ -3212,6 +3215,10 @@ function ol_map_init() {
             } else {
                 feature = null;
             }
+        }
+        if (!feature) {
+            feature = featureIconAtPixel(evt.pixel, globalScale * (onMobile ? 30 : 20));
+            planeHex = feature && feature.hex;
         }
 
         if (!planeHex || showTrace) {
@@ -3937,8 +3944,9 @@ function displaySil() {
     }
     // If the loaded URL ends up as ZZZZ.png (e.g. redirect / try_files), hide after load.
     const silOnLoad = "if((this.src&&this.src.indexOf('ZZZZ.png')!==-1)||(this.currentSrc&&this.currentSrc.indexOf('ZZZZ.png')!==-1)){if(typeof setPhotoHtml==='function'){setPhotoHtml('');}else{var w=this.closest('.aircraft_media_sil');if(w){w.style.display='none';}}if(window.adjustInfoBlock){adjustInfoBlock();}}";
+    const silhouette = featureMedia(selected).silhouette || 'aircraft_sil/' + type + '.png';
     // Bordered “card” only for silhouettes; photos are unboxed (see CSS).
-    new_html = "<div class=\"aircraft_media_sil\" title=\"Aircraft type silhouette\"><img id=\"silhouette\" class=\"silhouette_img\" src=\"aircraft_sil/" + type + ".png\" alt=\"\" onload=\"" + silOnLoad + "\" onerror=\"this.style.display='none';if(window.adjustInfoBlock){adjustInfoBlock();}\" /></div>";
+    new_html = "<div class=\"aircraft_media_sil\" title=\"Aircraft type silhouette\"><img id=\"silhouette\" class=\"silhouette_img\" src=\"" + silhouette + "\" alt=\"\" onload=\"" + silOnLoad + "\" onerror=\"this.style.display='none';if(window.adjustInfoBlock){adjustInfoBlock();}\" /></div>";
     setPhotoHtml(new_html);
 }
 
@@ -3992,6 +4000,16 @@ function responseHasPhotos(data) {
 }
 
 function refreshPhoto(selected) {
+    const packPhoto = enableAircraftPhotos && featureMedia(selected).photo;
+    if (packPhoto) {
+        selected.psAPIresponse = { photos: [{
+            thumbnail: packPhoto.url,
+            link: packPhoto.link,
+            photographer: packPhoto.credit || '',
+        }] };
+        displayPhoto();
+        return;
+    }
     if (!enableAircraftPhotos || selected.icao[0] == '~' || (!planespottingAPI && !planespottersAPI && !customPhotosApi)) {
         displaySil();
         return;
@@ -4934,7 +4952,7 @@ function refreshFeatures() {
         text: 'Flag',
         header: function() { return ""; },
         sort: function () { sortBy('country', compareAlpha, function(x) { return x.country; }); },
-        value: function(plane) { return (plane.country_code ? ('<img width="18" height="12" style="display: block;margin: auto;" src="flags/3x2/' + plane.country_code.toUpperCase() + '.svg" title="' + plane.country + '"></img>') : ''); },
+        value: function(plane) { const flagUrl = plane.flagUrl || (plane.country_code && 'flags/3x2/' + plane.country_code.toUpperCase() + '.svg'); return (flagUrl ? ('<img width="18" height="12" style="display: block;margin: auto;" src="' + flagUrl + '" title="' + plane.country + '"></img>') : ''); },
         hStyle: 'style="width: 18px; padding: 3px;"',
         html: true,
     };
@@ -7274,6 +7292,8 @@ function highlight(evt) {
             feature = null;
         }
     }
+    if (!feature)
+        feature = featureIconAtPixel(evt.pixel, globalScale * 20);
     if (!feature) {
         HighlightedPlane = null;
         refreshHighlighted();
@@ -7535,7 +7555,9 @@ function findPlanes(queries, byIcao, byCallsign, byReg, byType, showWarnings) {
     } else {
         console.log("No match found for query: " + queries);
         let foundByHex = 0;
-        if (haveTraces) {
+        for (const query of queries)
+            foundByHex += selectFeatureAircraft(query);
+        if (haveTraces && !foundByHex) {
             for (let i in queries) {
                 const query = queries[i];
                 if (query.toLowerCase().match(/~?[a-f,0-9]{6}/)) {
@@ -7831,6 +7853,10 @@ function updateAddressBar() {
     if (!string && !usp.has('showTrace') && !usp.has('icao') && !usp.has('replay')) {
         string = initialURL;
     } else {
+        // previews stay in the address bar, but not in the share link
+        const preview = featurePreviewParams();
+        if (preview)
+            string += (string ? '&' : '?') + preview;
         string = pathName + string;
     }
 
@@ -8668,6 +8694,30 @@ function getTrace(newPlane, hex, options) {
     //options = JSON.parse(JSON.stringify(options));
     options.plane = `${newPlane.icao}`;
     options.defer = jQuery.Deferred();
+
+    const packTrace = features && features.trace(hex, (showTrace || replay) && zDateString(refDate));
+    if (packTrace) {
+        setFeatureCountry(newPlane, packTrace.country);
+        // the callers finish selecting the plane first, same as with a request
+        setTimeout(() => {
+            newPlane.recentTrace = null;
+            newPlane.fullTrace = normalizeTraceStamps(packTrace);
+            if (showTrace)
+                legShift(0, newPlane);
+            else
+                newPlane.processTrace();
+            // the registration only came with the trace
+            if (newPlane == SelectedPlane)
+                refreshPhoto(newPlane);
+            if (options.follow)
+                toggleFollow(true);
+            if (options.list) {
+                newPlane.updateLines();
+                getTrace(null, null, options);
+            }
+        }, 0);
+        return newPlane;
+    }
 
     if (URL1 && !options.onlyFull) {
         jQuery.ajax({ url: `${URL1}`,

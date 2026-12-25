@@ -894,6 +894,7 @@ PlaneObject.prototype.setMarkerRgb = function() {
 };
 
 PlaneObject.prototype.updateIcon = function() {
+    const useSprite = webgl && hasSprite(this.shape);
 
     let fillColor = hslToRgb(this.getMarkerColor());
     let svgKey  = fillColor + '!' + this.shape.name + '!' + this.strokeWidth;
@@ -990,7 +991,7 @@ PlaneObject.prototype.updateIcon = function() {
             labelText = labelText.replace(/\n+$/, '');
         }
     }
-    if (!webgl && (this.markerStyle == null || this.markerIcon == null || (this.markerSvgKey != svgKey))) {
+    if (!useSprite && (this.markerStyle == null || this.markerIcon == null || (this.markerSvgKey != svgKey))) {
         //console.log(this.icao + " new icon and style " + this.markerSvgKey + " -> " + svgKey);
 
         if (iconCache[svgKey] == undefined) {
@@ -1024,10 +1025,10 @@ PlaneObject.prototype.updateIcon = function() {
 
         //iconCache[svgKey] = undefined; // disable caching for testing
     }
-    if (!this.markerIcon && !webgl)
+    if (!this.markerIcon && !useSprite)
         return;
 
-    let styleKey = (webgl ? '' : svgKey) + '!' + labelText + '!' + this.scale;
+    let styleKey = (useSprite ? '' : svgKey) + '!' + labelText + '!' + this.scale;
 
     // Determine if we need an operator icon overlay (can be used with or without label text)
     let wantOpIcon = g.labelConfig && g.labelConfig.operator_icon && this.opp_icao && airlineLogosApiUrl;
@@ -1081,7 +1082,7 @@ PlaneObject.prototype.updateIcon = function() {
                 zIndex: this.zIndex,
             };
         }
-        if (webgl)
+        if (useSprite)
             delete style.image;
         this.markerStyle = new ol.style.Style(style);
 
@@ -1110,7 +1111,7 @@ PlaneObject.prototype.updateIcon = function() {
             this.marker.setStyle(this.markerStyle);
         }
     }
-    if (webgl)
+    if (useSprite)
         return;
 
     /*
@@ -1846,12 +1847,21 @@ PlaneObject.prototype.updateMarker = function(moved) {
         icaoType = 'TWR';
     let baseMarkerKey = this.category + "_"
         + this.typeDescription + "_" + this.wtc  + "_" + icaoType + '_' + (this.altitude == "ground") + eastbound;
+    const packIcon = this.addrtype == 'ais' ? null : featureIcon({
+        typeDesignator: icaoType,
+        typeDescription: this.typeDescription,
+        wtc: this.wtc,
+        category: this.category,
+        eastbound: eastbound,
+    });
+    if (packIcon)
+        baseMarkerKey += '_' + packIcon.name;
 
     if (!this.shape || this.baseMarkerKey != baseMarkerKey) {
         this.baseMarkerKey = baseMarkerKey;
         let baseMarker = null;
         try {
-            baseMarker = getBaseMarker(this.category, icaoType, this.typeDescription, this.wtc, this.addrtype, this.altitude, eastbound);
+            baseMarker = packIcon ? [packIcon.name, packIcon.scale] : getBaseMarker(this.category, icaoType, this.typeDescription, this.wtc, this.addrtype, this.altitude, eastbound);
         } catch (error) {
             console.error(error);
             console.log(baseMarkerKey);
@@ -1865,11 +1875,13 @@ PlaneObject.prototype.updateMarker = function(moved) {
     this.scale = iconSize * this.baseScale;
     this.strokeWidth = outlineWidth * ((this.selected && !SelectedAllPlanes && !onlySelected) ? 0.85 : 0.7) / this.baseScale;
 
-    if (!this.marker && (!webgl || g.enableLabels)) {
+    const useSprite = webgl && hasSprite(this.shape);
+
+    if (!this.marker && (!useSprite || g.enableLabels)) {
         this.marker = new ol.Feature(this.olPoint);
         this.marker.hex = `${this.icao}`;
     }
-    if (webgl && !g.enableLabels && this.marker) {
+    if (useSprite && !g.enableLabels && this.marker) {
         if (this.marker.visible) {
             PlaneIconFeatures.removeFeature(this.marker);
             this.marker.visible = false;
@@ -1885,12 +1897,13 @@ PlaneObject.prototype.updateMarker = function(moved) {
         this.setMarkerRgb();
         const iconRotation = this.shape.noRotate ? 0 : this.rotation;
         this.glMarker.set('rotation', iconRotation * Math.PI / 180.0 + g.mapOrientation);
-        this.glMarker.set('scale', this.scale * Math.max(this.shape.w, this.shape.h) / glIconSize);
-        this.glMarker.set('sx', getSpriteX(this.shape) * glIconSize);
-        this.glMarker.set('sy', getSpriteY(this.shape) * glIconSize);
+        // Without a sprite this stays invisible, it's still needed to find the aircraft on click / hover
+        this.glMarker.set('scale', useSprite ? this.scale * Math.max(this.shape.w, this.shape.h) / glIconSize : 0);
+        this.glMarker.set('sx', useSprite ? getSpriteX(this.shape) * glIconSize : 0);
+        this.glMarker.set('sy', useSprite ? getSpriteY(this.shape) * glIconSize : 0);
     }
 
-    if (this.marker && (!webgl || g.enableLabels)) {
+    if (this.marker && (!useSprite || g.enableLabels)) {
         this.updateIcon();
         if (!this.marker.visible) {
             this.marker.visible = true;

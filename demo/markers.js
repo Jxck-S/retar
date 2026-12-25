@@ -1399,6 +1399,10 @@ let refCross = {
     path: 'M 32,64 32,0 M 64,32 0,32 M 0,64 0,0 M 0,0 64,0 M 64,0 64,64 M 64,64 0,64',
 };
 
+// shapes added by feature packs aren't part of sprites.png, they are drawn as SVG
+function hasSprite(shape) {
+    return shape.id != null;
+}
 function getSpriteX(shape) {
     return (shape.id % glImapCols);
 }
