@@ -17,7 +17,8 @@ If minifying fails, the installer prints a warning and installs the readable scr
 
 ## What changes
 
-- Comments and whitespace are removed, and local variable names are shortened.
+- Comments and whitespace are removed from the scripts, the libraries, `style.css` and `index.html`. Libraries keep their license notice.
+- Variables inside functions get short names.
 - Functions and variables shared between the scripts get a random name.
 
 These stay the same:
@@ -28,4 +29,4 @@ These stay the same:
 
 If you add code to `config.js` or `banner.html` that uses other functions of the page, run the install command again afterwards, so that it keeps their names.
 
-This makes the code harder to read, it doesn't protect it. Don't put secrets into the scripts. The code is licensed under the GPL, so each file keeps a comment that links to the readable source. If you run a modified version, make sure that people can get that source as well.
+This makes the code harder to read, it doesn't protect it. Don't put secrets into the scripts. retar is licensed under the GPL, and the minified scripts carry no license notice or link to the source, so provide those to your visitors in another way.
