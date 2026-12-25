@@ -20,6 +20,10 @@ PTRACKS=8
 
 
 
+# Change to yes to minify the scripts and randomize their variable names when installing / updating
+# Needs nodejs 18 or newer and npm. Run the install / update command again after changing this.
+MINIFY_JS=no
+
 # no need to change the lines below
 CHUNK_SIZE=20
 INT_978=1

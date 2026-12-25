@@ -1,0 +1,160 @@
+#!/usr/bin/env node
+// Minifies an installed copy of html/ in place and gives its global names random replacements.
+// Usage: node minify.js <html folder>      (install.sh runs this when MINIFY_JS=yes)
+//
+// All scripts on the page share one global scope, so a global has to get the same new name in
+// every file. A global keeps its name if something else might refer to it: everything in
+// defaults.js (config.js sets those), whatever config.js, banner.html or the HTML mention, and
+// names that are also used as a property or in a string. Properties and strings never change.
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const acorn = require('acorn');
+const { minify } = require('terser');
+
+const HEADER = '/* retar, GPL v2 or later. Readable source: https://github.com/Jxck-S/retar */';
+const NOT_ON_PAGE = ['jsonWorker.js']; // web worker, has its own global scope
+const WORD = /[A-Za-z_$][\w$]*/g;
+
+const folder = process.argv[2];
+if (!folder || !fs.existsSync(path.join(folder, 'index.html'))) {
+    console.error('usage: node minify.js <html folder>');
+    process.exit(1);
+}
+const read = (name) => fs.readFileSync(path.join(folder, name), 'utf8');
+const readIfPresent = (name) => (fs.existsSync(path.join(folder, name)) ? read(name) : '');
+const parse = (code, options) => acorn.parse(code, { ecmaVersion: 'latest', ...options });
+
+function boundNames(pattern) {
+    if (!pattern) return [];
+    switch (pattern.type) {
+        case 'Identifier': return [pattern.name];
+        case 'ObjectPattern': return pattern.properties.flatMap((p) => boundNames(p.value || p.argument));
+        case 'ArrayPattern': return pattern.elements.flatMap(boundNames);
+        case 'AssignmentPattern': return boundNames(pattern.left);
+        case 'RestElement': return boundNames(pattern.argument);
+        default: throw new Error(`unexpected ${pattern.type}`);
+    }
+}
+
+function walk(node, visit) {
+    if (Array.isArray(node)) {
+        node.forEach((child) => walk(child, visit));
+    } else if (node && typeof node.type === 'string') {
+        visit(node);
+        for (const key of Object.keys(node)) {
+            if (node[key] && typeof node[key] === 'object') walk(node[key], visit);
+        }
+    }
+}
+
+// Top level let, const, class and function, plus var wherever it isn't inside a function
+function globalNames(ast) {
+    const names = [];
+    const visit = (node, top) => {
+        if (Array.isArray(node)) return node.forEach((child) => visit(child, top));
+        if (!node || typeof node.type !== 'string') return undefined;
+        if (/Function|Class/.test(node.type)) {
+            if (top && node.type.endsWith('Declaration')) names.push(node.id.name);
+            return undefined;
+        }
+        if (node.type === 'VariableDeclaration' && (top || node.kind === 'var')) {
+            names.push(...node.declarations.flatMap((d) => boundNames(d.id)));
+        }
+        return Object.values(node).forEach((child) => {
+            if (child && typeof child === 'object') visit(child, false);
+        });
+    };
+    visit(ast.body, true);
+    return names;
+}
+
+// Every word used as a property or inside a string. Such a name might be one of the globals:
+// scripts reach them through window (also as "global" or "root") and in generated onclick="..." code.
+function possibleReferences(ast) {
+    const words = [];
+    walk(ast, (node) => {
+        const text = node.type === 'Literal' ? node.value : node.type === 'TemplateElement' ? node.value.raw : null;
+        if (typeof text === 'string') words.push(...(text.match(WORD) || []));
+        if (node.type === 'MemberExpression' && !node.computed) words.push(node.property.name);
+        if (node.type === 'CallExpression' && node.callee.name === 'eval') {
+            throw new Error(`eval() at offset ${node.start}`);
+        }
+    });
+    return words;
+}
+
+// Inline scripts and onclick="..." style attributes
+function codeInHtml(html) {
+    return [
+        ...[...html.matchAll(/<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/gi)].map((match) => match[1]),
+        ...[...html.matchAll(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi)].map((match) => match[1]),
+    ];
+}
+
+function randomName(taken) {
+    for (;;) {
+        const name = `_${crypto.randomBytes(4).toString('hex')}`;
+        if (!taken.has(name)) {
+            taken.add(name);
+            return name;
+        }
+    }
+}
+
+async function main() {
+    const files = fs.readdirSync(folder).filter((name) => name.endsWith('.js') && name !== 'config.js');
+    const scripts = files.map((name) => {
+        const code = read(name);
+        return { name, code, ast: parse(code) };
+    });
+    const page = scripts.filter(({ name }) => !NOT_ON_PAGE.includes(name));
+
+    const taken = new Set(scripts.flatMap(({ code }) => code.match(WORD) || []));
+    const keep = new Set([
+        ...page.filter(({ name }) => name === 'defaults.js').flatMap(({ ast }) => globalNames(ast)),
+        ...page.flatMap(({ ast }) => possibleReferences(ast)),
+        ...['config.js', 'banner.html'].flatMap((name) => readIfPresent(name).match(WORD) || []),
+        ...codeInHtml(read('index.html')).flatMap((code) => code.match(WORD) || []),
+        ...(process.env.MINIFY_KEEP || '').split(/[\s,]+/),
+    ]);
+    const renamed = new Map();
+    const kept = new Set();
+    for (const name of page.flatMap(({ ast }) => globalNames(ast))) {
+        if (keep.has(name)) kept.add(name);
+        else if (!renamed.has(name)) renamed.set(name, randomName(taken));
+    }
+
+    const results = [];
+    for (const { name, code } of scripts) {
+        const onPage = !NOT_ON_PAGE.includes(name);
+        const props = Object.fromEntries([...renamed].map(([from, to]) => [`$${from}`, to]));
+        const { code: output } = await minify({ [name]: code }, {
+            compress: true,
+            mangle: onPage ? { toplevel: true, reserved: [...keep] } : true,
+            nameCache: onPage ? { vars: { props } } : undefined,
+            format: { comments: false, preamble: HEADER },
+        });
+
+        const ast = parse(output);
+        if (onPage) {
+            const expected = globalNames(parse(code)).map((global) => renamed.get(global) || global);
+            const found = new Set(globalNames(ast));
+            const lost = expected.filter((global) => !found.has(global));
+            if (lost.length) throw new Error(`${name}: lost ${lost.slice(0, 5).join(', ')}`);
+        }
+        results.push([name, output]);
+    }
+
+    // Only written once every file worked
+    for (const [name, output] of results) fs.writeFileSync(path.join(folder, name), output);
+    const size = (list) => Math.round(list.reduce((sum, text) => sum + text.length, 0) / 1024);
+    console.log(`Minified ${results.length} scripts, ${size(scripts.map(({ code }) => code))} kB to ${size(results.map(([, output]) => output))} kB, renamed ${renamed.size} of ${renamed.size + kept.size} globals`);
+}
+
+main().catch((error) => {
+    console.error(`minify: ${error.message}`);
+    process.exit(1);
+});

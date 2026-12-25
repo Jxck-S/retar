@@ -1,0 +1,11 @@
+{
+    "name": "retar-minify",
+    "private": true,
+    "description": "Used by install.sh when MINIFY_JS=yes",
+    "license": "GPL-2.0-or-later",
+    "engines": { "node": ">=18" },
+    "dependencies": {
+        "acorn": "^8.14.0",
+        "terser": "^5.51.4"
+    }
+}
