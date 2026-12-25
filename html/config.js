@@ -68,6 +68,9 @@ MapType_tar1090 = "osm";
 // SidebarBannerUrl = 'banner.html';
 // SidebarBannerCss = 'banner.css';
 
+// Feature packs (seasonal aircraft, feature flags): URL of a feature-pack bundle served by this site. Empty = off.
+// FeaturesUrl = '/features/';
+
 // Aggregator mode (default false in defaults.js). Set true for the main aggregator install to enable credits, default banner, and aggregator backend fast-path.
 //aggregator = true;
 
