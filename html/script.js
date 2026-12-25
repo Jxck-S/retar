@@ -4352,7 +4352,7 @@ function refreshSelected() {
             if (flightawareLinks) {
                 jQuery('#selected_registration').html(getFlightAwareIdentLink(selected.registration, selected.registration));
             } else if (registrationLinks && registrationLink(selected)) {
-                jQuery('#selected_registration').html(`<a class="link" target="_blank" href="${registrationLink(selected)}">${selected.registration}</a>`);
+                jQuery('#selected_registration').html(`<a class="link" target="_blank" href="${escapeHtml(registrationLink(selected))}">${escapeHtml(selected.registration)}</a>`);
             } else {
                 jQuery('#selected_registration').updateText(selected.registration);
             }
@@ -6565,12 +6565,18 @@ function updateAltFilter() {
     }
 }
 
+// Callsign, registration and hex come from received data or the URL, so they can contain anything
+function escapeHtml(text) {
+    const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+    return String(text).replace(/[&<>"']/g, (char) => entities[char]);
+}
+
 function getFlightAwareIdentLink(ident, linkText) {
     if (ident !== null && ident !== "") {
         if (!linkText) {
             linkText = ident;
         }
-        return '<a class="link" target="_blank" href="https://flightaware.com/live/flight/' + ident.trim() + '" rel="noreferrer">' + linkText + '</a>';
+        return '<a class="link" target="_blank" href="https://flightaware.com/live/flight/' + encodeURIComponent(ident.trim()) + '" rel="noreferrer">' + escapeHtml(linkText) + '</a>';
     }
 
     return "";
@@ -6773,11 +6779,11 @@ function getFlightAwareModeSLink(code, ident, linkText) {
             linkText = "FlightAware: " + code.toUpperCase();
         }
 
-        let linkHtml = "<a class=\"link\" target=\"_blank\" href=\"https://flightaware.com/live/modes/" + code ;
+        let linkHtml = "<a class=\"link\" target=\"_blank\" href=\"https://flightaware.com/live/modes/" + encodeURIComponent(code);
         if (ident != null && ident !== "") {
-            linkHtml += "/ident/" + ident.trim();
+            linkHtml += "/ident/" + encodeURIComponent(ident.trim());
         }
-        linkHtml += "/redirect\" rel=\"noreferrer\">" + linkText + "</a>";
+        linkHtml += "/redirect\" rel=\"noreferrer\">" + escapeHtml(linkText) + "</a>";
         return linkHtml;
     }
 
@@ -6794,7 +6800,7 @@ function getPhotoLink(ac) {
             return "";
         return "<a class=\"link\" target=\"_blank\" href=\"https://flightaware.com/photos/aircraft/" + ac.registration.replace(/[^0-9a-z]/ig,'') + "\" rel=\"noreferrer\">FA Photos</a>";
     } else if (showPictures) {
-        return "<a class=\"link\" target=\"_blank\" href=\"https://www.planespotters.net/hex/" + ac.icao.toUpperCase() + "\" rel=\"noreferrer\">View on g.planespotters</a>";
+        return "<a class=\"link\" target=\"_blank\" href=\"https://www.planespotters.net/hex/" + encodeURIComponent(ac.icao.toUpperCase()) + "\" rel=\"noreferrer\">View on g.planespotters</a>";
     }
 }
 
@@ -10323,13 +10329,13 @@ function setSelectedIcao() {
     }
     selIcao = selected.icao;
     clearTimeout(copyLinkTimer);
-    let hex_html = "<span style='font-family: monospace;' class=identSmall>Hex:" + NBSP + selected.icao.toUpperCase() + "</span>";
+    let hex_html = "<span style='font-family: monospace;' class=identSmall>Hex:" + NBSP + escapeHtml(selected.icao.toUpperCase()) + "</span>";
     if (globeIndex || shareBaseUrl) {
         const svgAttrs = 'xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: middle; margin-top: -1px;"';
         const shareIcon = `<svg ${svgAttrs}><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>`;
         const checkIcon = `<svg ${svgAttrs}><polyline points="20 6 9 17 4 12"></polyline></svg>`;
 
-        let icao_link = "<span class=identSmall><a class='link share-link-icon' title='Copy shareable link' target=\"_blank\" href=\"" + shareLink +
+        let icao_link = "<span class=identSmall><a class='link share-link-icon' title='Copy shareable link' target=\"_blank\" href=\"" + escapeHtml(shareLink) +
             "\" onclick=\"copyShareLink(); return false;\">" +
             `<span class="share-link-icon-wrap share-icon-idle">${shareIcon}</span>` +
             `<span class="share-link-icon-wrap share-icon-done">${checkIcon}</span>` +
