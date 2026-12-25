@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Minifies an installed copy of html/ in place and gives its global names random replacements.
+// Minifies the scripts, libraries, style.css and index.html of an installed copy of html/ in place,
+// and gives the global names of the scripts random replacements.
 // Usage: node minify.js <html folder>      (install.sh runs this when MINIFY_JS=yes)
 //
 // All scripts on the page share one global scope, so a global has to get the same new name in
@@ -15,9 +16,9 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const acorn = require('acorn');
+const CleanCSS = require('clean-css');
 const { minify } = require('terser');
 
-const HEADER = '/* retar, GPL v2 or later. Readable source: https://github.com/Jxck-S/retar */';
 const WORD = /[A-Za-z_$][\w$]*/g;
 
 const folder = process.argv[2];
@@ -132,14 +133,17 @@ async function main() {
         else if (!renamed.has(name)) renamed.set(name, randomName(taken));
     }
 
+    // Kept names are listed too. Reserving them would also keep local variables with the same name.
+    const names = [...renamed, ...[...kept].map((name) => [name, name])];
+
     const results = [];
     for (const { name, code } of page) {
-        const props = Object.fromEntries([...renamed].map(([from, to]) => [`$${from}`, to]));
+        const props = Object.fromEntries(names.map(([from, to]) => [`$${from}`, to]));
         const { code: output } = await minify({ [name]: code }, {
             compress: true,
-            mangle: { toplevel: true, reserved: [...keep] },
+            mangle: { toplevel: true },
             nameCache: { vars: { props } },
-            format: { comments: false, preamble: HEADER },
+            format: { comments: false },
         });
 
         const ast = parse(output);
@@ -150,10 +154,30 @@ async function main() {
         results.push([name, output]);
     }
 
+    const scriptCount = results.length;
+
+    for (const file of fs.readdirSync(path.join(folder, 'libs')).filter((name) => name.endsWith('.js'))) {
+        const name = `libs/${file}`;
+        const source = read(name);
+        // Libraries have to keep their license notice: /*! comments, or // lines at the top
+        const [notice] = source.match(/^(\/\/.*\n)+/) || [];
+        const { code } = await minify({ [name]: source }, { format: { comments: /^!/, preamble: notice && notice.trim() } });
+        results.push([name, code]);
+    }
+
+    const css = new CleanCSS({ level: 1, rebase: false, inline: false }).minify(read('style.css'));
+    if (css.errors.length) throw new Error(`style.css: ${css.errors[0]}`);
+    results.push(['style.css', css.styles]);
+
+    // Line breaks have to stay: scripts that update the page after the install replace whole lines
+    const html = read('index.html').replace(/<!--[\s\S]*?-->/g, '');
+    results.push(['index.html', `${html.split('\n').map((line) => line.trim()).filter(Boolean).join('\n')}\n`]);
+
     // Only written once every file worked
+    const before = results.map(([name]) => read(name));
     for (const [name, output] of results) fs.writeFileSync(path.join(folder, name), output);
     const size = (list) => Math.round(list.reduce((sum, text) => sum + text.length, 0) / 1024);
-    console.log(`Minified ${results.length} scripts, ${size(page.map(({ code }) => code))} kB to ${size(results.map(([, output]) => output))} kB, renamed ${renamed.size} of ${renamed.size + kept.size} globals`);
+    console.log(`Minified ${results.length} files, ${size(before)} kB to ${size(results.map(([, output]) => output))} kB, renamed ${renamed.size} of ${renamed.size + kept.size} globals in ${scriptCount} scripts`);
 }
 
 main().catch((error) => {
