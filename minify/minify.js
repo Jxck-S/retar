@@ -6,6 +6,9 @@
 // every file. A global keeps its name if something else might refer to it: everything in
 // defaults.js (config.js sets those), whatever config.js, banner.html or the HTML mention, and
 // names that are also used as a property or in a string. Properties and strings never change.
+//
+// Scripts that aren't in cachebust.list are left alone, and so are all names they mention: browsers
+// can hold on to an old copy of those, which has to keep working with the new scripts.
 'use strict';
 
 const fs = require('fs');
@@ -15,7 +18,6 @@ const acorn = require('acorn');
 const { minify } = require('terser');
 
 const HEADER = '/* retar, GPL v2 or later. Readable source: https://github.com/Jxck-S/retar */';
-const NOT_ON_PAGE = ['jsonWorker.js']; // web worker, has its own global scope
 const WORD = /[A-Za-z_$][\w$]*/g;
 
 const folder = process.argv[2];
@@ -106,16 +108,19 @@ function randomName(taken) {
 
 async function main() {
     const files = fs.readdirSync(folder).filter((name) => name.endsWith('.js') && name !== 'config.js');
+    const cacheBusted = new Set(fs.readFileSync(path.join(__dirname, '../cachebust.list'), 'utf8').split('\n'));
     const scripts = files.map((name) => {
         const code = read(name);
         return { name, code, ast: parse(code) };
     });
-    const page = scripts.filter(({ name }) => !NOT_ON_PAGE.includes(name));
+    const page = scripts.filter(({ name }) => cacheBusted.has(name));
+    const untouched = scripts.filter(({ name }) => !cacheBusted.has(name));
 
     const taken = new Set(scripts.flatMap(({ code }) => code.match(WORD) || []));
     const keep = new Set([
         ...page.filter(({ name }) => name === 'defaults.js').flatMap(({ ast }) => globalNames(ast)),
         ...page.flatMap(({ ast }) => possibleReferences(ast)),
+        ...untouched.flatMap(({ code }) => code.match(WORD) || []),
         ...['config.js', 'banner.html'].flatMap((name) => readIfPresent(name).match(WORD) || []),
         ...codeInHtml(read('index.html')).flatMap((code) => code.match(WORD) || []),
         ...(process.env.MINIFY_KEEP || '').split(/[\s,]+/),
@@ -128,30 +133,27 @@ async function main() {
     }
 
     const results = [];
-    for (const { name, code } of scripts) {
-        const onPage = !NOT_ON_PAGE.includes(name);
+    for (const { name, code } of page) {
         const props = Object.fromEntries([...renamed].map(([from, to]) => [`$${from}`, to]));
         const { code: output } = await minify({ [name]: code }, {
             compress: true,
-            mangle: onPage ? { toplevel: true, reserved: [...keep] } : true,
-            nameCache: onPage ? { vars: { props } } : undefined,
+            mangle: { toplevel: true, reserved: [...keep] },
+            nameCache: { vars: { props } },
             format: { comments: false, preamble: HEADER },
         });
 
         const ast = parse(output);
-        if (onPage) {
-            const expected = globalNames(parse(code)).map((global) => renamed.get(global) || global);
-            const found = new Set(globalNames(ast));
-            const lost = expected.filter((global) => !found.has(global));
-            if (lost.length) throw new Error(`${name}: lost ${lost.slice(0, 5).join(', ')}`);
-        }
+        const expected = globalNames(parse(code)).map((global) => renamed.get(global) || global);
+        const found = new Set(globalNames(ast));
+        const lost = expected.filter((global) => !found.has(global));
+        if (lost.length) throw new Error(`${name}: lost ${lost.slice(0, 5).join(', ')}`);
         results.push([name, output]);
     }
 
     // Only written once every file worked
     for (const [name, output] of results) fs.writeFileSync(path.join(folder, name), output);
     const size = (list) => Math.round(list.reduce((sum, text) => sum + text.length, 0) / 1024);
-    console.log(`Minified ${results.length} scripts, ${size(scripts.map(({ code }) => code))} kB to ${size(results.map(([, output]) => output))} kB, renamed ${renamed.size} of ${renamed.size + kept.size} globals`);
+    console.log(`Minified ${results.length} scripts, ${size(page.map(({ code }) => code))} kB to ${size(results.map(([, output]) => output))} kB, renamed ${renamed.size} of ${renamed.size + kept.size} globals`);
 }
 
 main().catch((error) => {

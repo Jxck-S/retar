@@ -4,8 +4,10 @@ defaults.js
 early.js
 flags.js
 formatter.js
+geomag2020.js
 layers.js
 markers.js
+pia_info.js
 planeObject.js
 script.js
 registrations.js
