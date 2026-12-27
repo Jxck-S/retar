@@ -51,9 +51,6 @@ To remove a specific instance (e.g., "combo"):
 1.  **Remove the line** from `/etc/default/tar1090_instances` so it isn't re-created during updates.
 2.  **Run the uninstaller** for that specific name:
     ```bash
-    sudo bash /usr/local/share/tar1090/uninstall.sh tar1090-combo
-    ```
-    *Note: If the instance was installed with a very old version, you might need to omit the `tar1090-` prefix:*
-    ```bash
     sudo bash /usr/local/share/tar1090/uninstall.sh combo
     ```
+    Its settings are kept, add `--purge` to delete them too.
