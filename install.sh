@@ -7,9 +7,48 @@
     trap 'echo "[ERROR] Error in line $LINENO when executing: $BASH_COMMAND"' ERR
     renice 10 $$
 
-    srcdir=$RUNBASE/readsb
     repo="https://github.com/Jxck-S/retar"
+    upstream_db_repo="https://github.com/wiedehopf/tar1090-db"
+    settings=/etc/retar.conf
+    saved_config=/var/lib/retar-saved-config
     minify_default="${MINIFY_JS:-no}"
+
+    function usage() {
+        echo "Usage: install.sh [OPTIONS] [SOURCE_DIR [WEB_PATH [INSTALL_PATH [GIT_SOURCE]]]]"
+        echo
+        echo "  --replace        replace the original tar1090, available at /tar1090 (default)"
+        echo "  --side-by-side   leave the original tar1090 alone, available at /retar"
+        echo "  --base-path      also make it available at the base path /"
+        echo "  --no-base-path   don't use the base path (default)"
+        echo "  --db upstream    aircraft database from wiedehopf/tar1090-db, refreshed on every update (default)"
+        echo "  --db GIT_URL     your own repository in the same format, add #BRANCH if it isn't master"
+        echo "  --db none        don't download a database, a db-* directory you deployed yourself is kept"
+        echo "  -y, --yes        don't ask questions"
+        echo
+        echo "The choices are saved in $settings and reused by updates."
+    }
+
+    mode="${RETAR_MODE:-}"
+    base_path="${RETAR_BASE_PATH:-}"
+    db_choice="${RETAR_DB:-}"
+    ask=yes
+    args=()
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --replace) mode=replace ;;
+            --side-by-side) mode=side-by-side ;;
+            --base-path) base_path=yes ;;
+            --no-base-path) base_path=no ;;
+            --db) if [[ -z "$2" ]]; then usage; exit 1; fi; db_choice="$2"; shift ;;
+            --db=*) db_choice="${1#--db=}" ;;
+            -y|--yes) ask=no ;;
+            -h|--help) usage; exit 0 ;;
+            --*) echo "Unknown option: $1"; usage; exit 1 ;;
+            *) args+=("$1") ;;
+        esac
+        shift
+    done
+    set -- "${args[@]}"
 
     # optional command line options for this install script
     # $1: data source directory
@@ -17,7 +56,61 @@
     # $3: specify install path
     # $4: specify git path as source instead of pulling from git
 
-    ipath=/usr/local/share/tar1090
+    function savedSetting() {
+        if [[ -r "$settings" ]]; then sed -n -e "s/^$1=\"\(.*\)\"\$/\1/p" "$settings" | tail -n1; fi
+    }
+    if [[ -z "$mode" ]]; then mode=$(savedSetting RETAR_MODE); fi
+    if [[ -z "$base_path" ]]; then base_path=$(savedSetting RETAR_BASE_PATH); fi
+    if [[ -z "$db_choice" ]]; then db_choice=$(savedSetting RETAR_DB); fi
+    if ! [[ -t 0 && -t 1 ]]; then ask=no; fi
+
+    # is there an original tar1090 that isn't already retar?
+    original=no
+    if [[ -f /usr/local/share/tar1090/tar1090.sh ]] && ! grep -qs 'Jxck-S/retar' /usr/local/share/tar1090/install.sh; then
+        original=yes
+    fi
+
+    if [[ -z "$mode" && "$ask" == yes && "$original" == yes ]]; then
+        echo
+        echo "tar1090 is already installed. What should happen to it?"
+        echo "  1) replace it with retar, settings are kept (recommended)"
+        echo "  2) keep it and install retar side by side at /retar"
+        read -r -p "Choice [1]: " reply || true
+        case "$reply" in
+            ""|1) mode=replace ;;
+            2) mode=side-by-side ;;
+            *) echo "Invalid choice: $reply"; exit 1 ;;
+        esac
+    fi
+    mode="${mode:-replace}"
+
+    case "$mode" in
+        replace) app=tar1090 ;;
+        side-by-side) app=retar ;;
+        *) echo "Invalid mode: $mode"; usage; exit 1 ;;
+    esac
+    if [[ $app == retar && "$original" == no && -f /usr/local/share/tar1090/tar1090.sh ]]; then
+        echo "The install at /tar1090 already is retar, there is no original tar1090 to keep next to it."
+        echo "Run this without --side-by-side to update it."
+        exit 1
+    fi
+
+    if [[ -z "$base_path" && "$ask" == yes ]]; then
+        echo
+        echo "Where should the map be available?"
+        echo "  1) /$app"
+        echo "  2) /$app and the base path / (replaces the start page of this webserver)"
+        read -r -p "Choice [1]: " reply || true
+        case "$reply" in
+            ""|1) base_path=no ;;
+            2) base_path=yes ;;
+            *) echo "Invalid choice: $reply"; exit 1 ;;
+        esac
+    fi
+    base_path="${base_path:-no}"
+    case "$base_path" in yes|no) ;; *) echo "RETAR_BASE_PATH must be yes or no"; exit 1 ;; esac
+
+    ipath="/usr/local/share/$app"
     if [[ -n "$3" ]]; then ipath="$3"; fi
 
     if [[ -n "$4" ]] && grep -qs -e 'tar1090' "$4/install.sh"; then git_source="$4"; fi
@@ -27,15 +120,35 @@
     RUNBASE="${TAR1090_RUN_DIR:-/run}"
     function useSystemd () { command -v systemctl &>/dev/null; }
 
+    if [[ -z "$db_choice" && "$ask" == yes ]]; then
+        echo
+        echo "Which aircraft database should be used (registrations, types and icons)?"
+        echo "  1) upstream: wiedehopf/tar1090-db (recommended)"
+        echo "  2) your own git repository in the same format"
+        echo "  3) none, or one you deploy yourself"
+        read -r -p "Choice [1]: " reply || true
+        case "$reply" in
+            ""|1) db_choice=upstream ;;
+            2) read -r -p "Git URL (add #branch if it isn't master): " db_choice || true
+               if [[ -z "$db_choice" ]]; then echo "No URL given, exiting!"; exit 1; fi ;;
+            3) db_choice=none ;;
+            *) echo "Invalid choice: $reply"; exit 1 ;;
+        esac
+    fi
+    case "$db_choice" in
+        ""|upstream|none|*://*|git@*|/*) ;;
+        *) echo "Invalid database choice: $db_choice"; usage; exit 1 ;;
+    esac
+
     gpath="$TAR1090_UPDATE_DIR"
     if [[ -z "$gpath" ]]; then gpath="$ipath"; fi
 
     mkdir -p "$ipath"
     mkdir -p "$gpath"
 
-    if useSystemd && ! id -u tar1090 &>/dev/null
+    if useSystemd && ! id -u "$app" &>/dev/null
     then
-        adduser --system --home "$ipath" --no-create-home --quiet tar1090 || adduser --system --home-dir "$ipath" --no-create-home tar1090 || useradd -r -d "$ipath" -M tar1090
+        adduser --system --home "$ipath" --no-create-home --quiet "$app" || adduser --system --home-dir "$ipath" --no-create-home "$app" || useradd -r -d "$ipath" -M "$app"
     fi
 
     # terminate with /
@@ -102,6 +215,8 @@
         # getGIT $REPO $BRANCH $TARGET (directory)
         if [[ -z "$1" ]] || [[ -z "$2" ]] || [[ -z "$3" ]]; then echo "getGIT wrong usage, check your script or tell the author!" 1>&2; return 1; fi
         REPO="$1"; BRANCH="$2"; TARGET="$3"; pushd . >/dev/null
+        # a checkout of another repository (e.g. the original tar1090) has to be replaced
+        if [[ -d "$TARGET/.git" && "$(git -C "$TARGET" remote get-url origin 2>/dev/null)" != "$REPO" ]]; then rm -rf "$TARGET"; fi
         if cd "$TARGET" &>/dev/null && git fetch --depth 1 origin "$BRANCH" 2>/dev/null && git reset --hard FETCH_HEAD; then popd >/dev/null && return 0; fi
         if ! cd /tmp || ! rm -rf "$TARGET"; then popd > /dev/null; return 1; fi
         if git clone --depth 1 --single-branch --branch "$BRANCH" "$REPO" "$TARGET"; then popd > /dev/null; return 0; fi
@@ -111,6 +226,42 @@
         fi
         rm -rf "$tmp" "$tmp.folder"; popd > /dev/null; return 1;
     }
+
+    if [[ -z "$db_choice" ]]; then
+        # nobody to ask: don't replace a database that was deployed separately
+        db_choice=upstream
+        if [[ ! -d "$gpath/git-db" ]] && compgen -G "$ipath/html*/db-*" >/dev/null; then
+            db_choice=none
+        fi
+    fi
+
+    DB_VERSION=""
+    if [[ "$db_choice" != none ]]; then
+        db_repo="$upstream_db_repo"
+        db_branch=master
+        if [[ "$db_choice" != upstream ]]; then
+            db_repo="${db_choice%%#*}"
+            if [[ "$db_choice" == *"#"* ]]; then db_branch="${db_choice#*#}"; fi
+        fi
+        # every update adds to the git history on disk, start over when it gets big
+        if (( $( { du -s "$gpath/git-db" 2>/dev/null || echo 0; } | cut -f1) > 300000 )); then
+            rm -rf "$gpath/git-db"
+        fi
+        echo "Getting the aircraft database from $db_repo ($db_branch)"
+        if getGIT "$db_repo" "$db_branch" "$gpath/git-db" && [[ -d "$gpath/git-db/db" ]]; then
+            DB_VERSION=$(git -C "$gpath/git-db" rev-parse --short HEAD 2>/dev/null || date +%s)
+        else
+            echo "WARNING: could not get the aircraft database, keeping the installed one if there is one" >&2
+        fi
+    fi
+    if useSystemd; then
+        {
+            echo "# choices made for the retar install script, see install.sh --help"
+            echo "RETAR_MODE=\"$mode\""
+            echo "RETAR_BASE_PATH=\"$base_path\""
+            echo "RETAR_DB=\"$db_choice\""
+        } > "$settings"
+    fi
 
     if [[ "$1" == "test" ]] || [[ -n "$git_source" ]]; then
         mkdir -p "$gpath/git"
@@ -140,7 +291,7 @@
 
     if [[ -n $1 ]] && [ "$1" != "test" ] && [ "$1" != "force" ]; then
         srcdir=$1
-    elif [ -f /etc/default/tar1090_instances ]; then
+    elif [ -f "/etc/default/${app}_instances" ]; then
         true
     elif [[ -f $RUNBASE/dump1090-fa/aircraft.json ]] ; then
         srcdir=$RUNBASE/dump1090-fa
@@ -170,14 +321,14 @@
     if [[ -n $2 ]]; then
         instances="$srcdir $2"
     elif [[ -n $1 ]] && [ "$1" != "test" ] && [ "$1" != "force" ]; then
-        instances="$1 tar1090"
-    elif [ -f /etc/default/tar1090_instances ]; then
-        instances=$(</etc/default/tar1090_instances)	
+        instances="$1 $app"
+    elif [ -f "/etc/default/${app}_instances" ]; then
+        instances=$(<"/etc/default/${app}_instances")	
     else
-        instances="$srcdir tar1090"
+        instances="$srcdir $app"
     fi
 
-    if [[ -d /usr/local/share/adsbexchange-978 ]]; then
+    if [[ $app == tar1090 && -d /usr/local/share/adsbexchange-978 ]]; then
         instances+="\n $RUNBASE/adsbexchange-978 ax978"
     fi
 
@@ -191,10 +342,10 @@
                 continue
             fi
 
-            if [[ "$instance" != "tar1090" ]]; then
-                service="tar1090-$instance"
+            if [[ "$instance" != "$app" ]]; then
+                service="$app-$instance"
             else
-                service="tar1090"
+                service="$app"
             fi
             if useSystemd; then
                 systemctl stop "$service" 2>/dev/null || true
@@ -205,8 +356,31 @@
     fi
 
 
+    if [[ -f "$saved_config/$app/customIcon.svg" && ! -f "$ipath/customIcon.svg" ]]; then
+        cp "$saved_config/$app/customIcon.svg" "$ipath/"
+    fi
+
+    # switching from side by side: retar's own web settings replace those of tar1090
+    side=/usr/local/share/retar
+    if [[ $app == tar1090 && "$ipath" != "$side" && -f "$side/tar1090.sh" ]]; then
+        echo "Moving retar from /retar to /tar1090"
+        mkdir -p "$ipath/html"
+        for file in config.js upintheair.json banner.html banner.css; do
+            if [[ -f "$side/html/$file" ]]; then
+                if [[ -f "$ipath/html/$file" ]]; then
+                    mkdir -p "$saved_config/replaced"
+                    cp -p "$ipath/html/$file" "$saved_config/replaced/"
+                fi
+                cp -p "$side/html/$file" "$ipath/html/"
+            fi
+        done
+        if [[ -f "$side/customIcon.svg" ]]; then cp -p "$side/customIcon.svg" "$ipath/"; fi
+        bash uninstall.sh --side-by-side
+    fi
+
     # copy over base files
     cp install.sh uninstall.sh getupintheair.sh LICENSE README.md "$ipath"
+    sed -i -e "s?/usr/local/share/tar1090?$ipath?g" "$ipath/getupintheair.sh"
     cp default "$ipath/example_config_dont_edit"
     cp html/config.js "$ipath/example_config.js"
     rm -f "$ipath/default"
@@ -243,12 +417,12 @@
         mkdir -p "$TMP"
         chmod 755 "$TMP"
 
-        if [[ "$instance" != "tar1090" ]]; then
+        if [[ "$instance" != "$app" ]]; then
             html_path="$ipath/html-$instance"
-            service="tar1090-$instance"
+            service="$app-$instance"
         else
             html_path="$ipath/html"
-            service="tar1090"
+            service="$app"
         fi
         services+=("$service")
         names+="$instance "
@@ -263,15 +437,32 @@
         inst_description="${DESCRIPTION:-}"
 
         # don't overwrite existing configuration
-        useSystemd && copyNoClobber default /etc/default/"$service"
+        if useSystemd; then
+            # side by side: start with the settings of the original tar1090
+            if [[ $app == retar && "$instance" == "$app" && -f /etc/default/tar1090 ]]; then
+                copyNoClobber /etc/default/tar1090 /etc/default/"$service"
+            fi
+            copyNoClobber default /etc/default/"$service"
+        fi
 
         mkdir -p "$RUNBASE/$service"
         if useSystemd; then
-            chown tar1090 "$RUNBASE/$service" || true
+            chown "$app" "$RUNBASE/$service" || true
         fi
 
         sed -i.orig -e "s?SOURCE_DIR?$srcdir?g" -e "s?SERVICE?${service}?g" \
             -e "s?RUNBASE?$RUNBASE?g" -e "s?/INSTANCE??g" -e "s?HTMLPATH?$html_path?g" 95-tar1090-otherport.conf
+
+        # the main instance can also be served at the base path, using the same files and service
+        serve_base=no
+        if [[ $base_path == yes && "$instance" == "$app" ]] && ! grep -qs -E -e '[[:space:]]webroot[[:space:]]*$' <<< "$instances"; then
+            serve_base=yes
+            sed -e "s?SOURCE_DIR?$srcdir?g" -e "s?SERVICE?${service}?g" \
+                -e "s?RUNBASE?$RUNBASE?g" -e "s?/INSTANCE??g" -e "s?HTMLPATH?$html_path?g" 88-tar1090.conf > base-lighttpd.conf
+            sed -e "s?SOURCE_DIR?$srcdir?g" -e "s?SERVICE?${service}?g" \
+                -e "s?RUNBASE?$RUNBASE?g" -e "s?/INSTANCE/?/?g" -e "s?/INSTANCE?/?g" -e "s?HTMLPATH?$html_path?g" \
+                -e "s?/usr/local/share/tar1090?$ipath?g" nginx.conf > "$ipath/nginx-$app-base.conf"
+        fi
 
         if [[ "$instance" == "webroot" ]]; then
             sed -i.orig -e "s?SOURCE_DIR?$srcdir?g" -e "s?SERVICE?${service}?g" \
@@ -286,6 +477,9 @@
                 -e "s?RUNBASE?$RUNBASE?g" -e "s?INSTANCE?$instance?g" -e "s?HTMLPATH?$html_path?g" nginx.conf
         fi
 
+        # not the default install path
+        sed -i -e "s?/usr/local/share/tar1090?$ipath?g" 88-tar1090.conf nginx.conf 95-tar1090-otherport.conf
+
         if [[ $lighttpd == yes ]] && lighttpd -v | grep -E 'lighttpd/1.4.(5[6-9]|[6-9])' -qs; then
             sed -i -e 's/compress.filetype/deflate.mimetypes/' 88-tar1090.conf
             sed -i -e 's/compress.filetype/deflate.mimetypes/' 95-tar1090-otherport.conf
@@ -297,20 +491,38 @@
 
 
         sed -i.orig -e "s?SOURCE_DIR?$srcdir?g" -e "s?SERVICE?${service}?g" \
-            -e "s?RUNBASE?$RUNBASE?g" tar1090.service
+            -e "s?RUNBASE?$RUNBASE?g" -e "s?/usr/local/share/tar1090?$ipath?g" -e "s?^User=.*?User=$app?" tar1090.service
 
         cp -r -T html "$TMP"
 
-        # Aircraft DB bundle is not installed here; preserve databaseVersion from a prior install when present.
-        existing_db_ver=""
-        if [[ -f "$html_path/version.json" ]]; then
-            existing_db_ver=$(jq -r '.databaseVersion // empty | if type == "string" or type == "number" then tostring else empty end' "$html_path/version.json" 2>/dev/null || true)
+        inst_db_ver="$DB_VERSION"
+        if [[ -n "$DB_VERSION" ]]; then
+            cp -r -T "$gpath/git-db/db" "$TMP/db-$DB_VERSION"
+        elif [[ -f "$html_path/version.json" ]]; then
+            # no new database: carry over the installed one
+            inst_db_ver=$(jq -r '.databaseVersion // empty | if type == "string" or type == "number" then tostring else empty end' "$html_path/version.json" 2>/dev/null || true)
+            if [[ -n "$inst_db_ver" && -d "$html_path/db-$inst_db_ver" ]]; then
+                cp -r -T "$html_path/db-$inst_db_ver" "$TMP/db-$inst_db_ver"
+            fi
         fi
-        if [[ -n "$existing_db_ver" ]]; then
-            sed -i -e "s/let databaseFolder = .*;/let databaseFolder = \"db-$existing_db_ver\";/" "$TMP/index.html"
+        if [[ -n "$inst_db_ver" ]]; then
+            sed -i -e "s/let databaseFolder = .*;/let databaseFolder = \"db-$inst_db_ver\";/" "$TMP/index.html"
+        elif [[ -d "$html_path/db2" ]]; then
+            cp -r -T "$html_path/db2" "$TMP/db2"
+        else
+            echo "NOTE: $instance has no aircraft database, registrations and types will be missing" >&2
         fi
-        jq -n --arg tv "$TAR_VERSION" --arg dv "$existing_db_ver" \
+        jq -n --arg tv "$TAR_VERSION" --arg dv "$inst_db_ver" \
             '{tar1090Version: $tv, databaseVersion: $dv}' > "$TMP/version.json"
+
+        if [[ $app == retar && "$instance" == "$app" && -f /usr/local/share/tar1090/html/config.js ]]; then
+            cp /usr/local/share/tar1090/html/config.js "$TMP/config.js"
+        fi
+
+        # settings kept by uninstall.sh, an existing install takes precedence
+        if [[ -d "$saved_config/$app/${html_path##*/}" ]]; then
+            cp -r -T "$saved_config/$app/${html_path##*/}" "$TMP"
+        fi
 
         # keep some stuff around
         mv "$html_path/config.js" "$TMP/config.js" 2>/dev/null || true
@@ -318,6 +530,19 @@
         # sidebar banner customizations (defaults reference banner.html / banner.css)
         mv "$html_path/banner.html" "$TMP/banner.html" 2>/dev/null || true
         mv "$html_path/banner.css" "$TMP/banner.css" 2>/dev/null || true
+
+        # a column list from the original tar1090 doesn't know all of retar's columns, hide the ones it
+        # doesn't mention like the default does. The commented out example in config.js doesn't count.
+        if [[ -f "$TMP/config.js" ]]; then
+            active_config=$(sed -e 's|/\*.*\*/||' -e '\|^[[:space:]]*/\*|,\|\*/|d' "$TMP/config.js")
+            if grep -qs -E -e '^[[:space:]]*HideCols[[:space:]]*=' <<< "$active_config"; then
+                for column in "#airline" "#operator"; do
+                    if ! grep -qs -F -e "$column" <<< "$active_config"; then
+                        printf '\n%s\n' "HideCols.push(\"$column\"); // added by retar, put // in front of this line to show the column" >> "$TMP/config.js"
+                    fi
+                done
+            fi
+        fi
 
         # copy title / description into index.html and config.js so previews match config;
         # if PAGENAME / DESCRIPTION are unset, leave JS / HTML defaults in place
@@ -422,7 +647,8 @@
         if [[ $lighttpd == yes ]]; then
             # clean up broken symlinks in conf-enabled ...
             for link in /etc/lighttpd/conf-enabled/*; do [[ -e "$link" ]] || rm -f "$link"; done
-            if [[ "$otherport" != "done" ]]; then
+            # port 8504 belongs to the original tar1090 when installed side by side
+            if [[ "$otherport" != "done" && $app == tar1090 ]]; then
                 cp 95-tar1090-otherport.conf /etc/lighttpd/conf-available/
                 ln -f -s /etc/lighttpd/conf-available/95-tar1090-otherport.conf /etc/lighttpd/conf-enabled/95-tar1090-otherport.conf
                 otherport="done"
@@ -444,6 +670,24 @@
                 fi
             fi
         fi
+
+        if [[ $lighttpd == yes && "$instance" == "$app" ]]; then
+            rm -f /etc/lighttpd/conf-enabled/99-"$app"-base.conf /etc/lighttpd/conf-available/99-"$app"-base.conf
+            if [[ $serve_base == yes ]]; then
+                {
+                    # same mod_deflate handling as the config for the normal path
+                    if grep -qs -e '^ *#.*deflate.mimetypes' 88-tar1090.conf; then
+                        sed -e 's/^[^#]*compress.filetype/#\0/' base-lighttpd.conf
+                    elif grep -qs -e 'deflate.mimetypes' 88-tar1090.conf; then
+                        sed -e 's/compress.filetype/deflate.mimetypes/' base-lighttpd.conf
+                    else
+                        cat base-lighttpd.conf
+                    fi
+                } | sed -e "s?/usr/local/share/tar1090?$ipath?g" > /etc/lighttpd/conf-available/99-"$app"-base.conf
+                ln -f -s /etc/lighttpd/conf-available/99-"$app"-base.conf /etc/lighttpd/conf-enabled/99-"$app"-base.conf
+            fi
+        fi
+        if [[ $serve_base == no && "$instance" == "$app" ]]; then rm -f "$ipath/nginx-$app-base.conf"; fi
 
         if useSystemd; then
             if [[ $changed == yes ]] || ! diff tar1090.service /lib/systemd/system/"${service}".service &>/dev/null
@@ -550,14 +794,24 @@
         for service in "${services[@]}"; do
             echo "include ${ipath}/nginx-${service}.conf;"
         done
+        if [[ -f "$ipath/nginx-$app-base.conf" ]]; then
+            echo "include ${ipath}/nginx-$app-base.conf;"
+        fi
     fi
 
     echo --------------
 
     if [[ $lighttpd == yes ]]; then
+        host="$(ip route get 1.2.3.4 | grep -m1 -o -P 'src \K[0-9,.]*' || hostname)"
+        port="$(sed -n -E -e 's/^[[:space:]]*server\.port[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' /etc/lighttpd/lighttpd.conf | tail -n1)"
+        if [[ -n "$port" && "$port" != 80 ]]; then host+=":$port"; fi
         for name in $names; do
-            echo "All done! Webinterface available at http://$(ip route get 1.2.3.4 | grep -m1 -o -P 'src \K[0-9,.]*')/$name"
+            if [[ "$name" == webroot ]]; then name=""; fi
+            echo "All done! Webinterface available at http://$host/$name"
         done
+        if [[ -e /etc/lighttpd/conf-enabled/99-"$app"-base.conf ]]; then
+            echo "and at the base path: http://$host/"
+        fi
     elif [[ $nginx == yes ]]; then
         for name in $names; do
             echo "All done! Webinterface once nginx is configured will be available at http://$(ip route get 1.2.3.4 | grep -m1 -o -P 'src \K[0-9,.]*')/$name"
