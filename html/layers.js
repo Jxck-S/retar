@@ -328,7 +328,7 @@ function createBaseLayers() {
             transition: tileTransition,
         }),
         name: 'gibs',
-        title: 'NASA GIBS Satellite',
+        title: 'NASA Daily Satellite',
         type: 'base',
     }));
 
