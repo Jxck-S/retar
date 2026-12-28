@@ -185,6 +185,9 @@ let headingLineMinutes = 0;
 
 let altitudeChartDefaultState = true;
 
+// pulsing white glow behind planes that are squawking IDENT
+let identGlow = true;
+
 // HSL for planes that are squawking IDENT
 let identOverrideColor = null;
 // example: identOverrideColor = { h: 0, s: 0, l: 100 }
