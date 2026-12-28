@@ -189,6 +189,9 @@ MapType_tar1090 = "osm";
 
 // altitudeChartDefaultState = true;
 
+// pulsing white glow behind planes that are squawking IDENT
+// identGlow = false;
+
 // HSL for planes that are squawking IDENT
 // identOverrideColor = { h: 0, s: 0, l: 100 }
 

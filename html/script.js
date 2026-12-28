@@ -3498,6 +3498,7 @@ function initMap() {
     aircraftPositionsSubGroup.on('change:visible', syncAircraftPositionsVisibility);
     syncAircraftPositionsVisibility();
 
+    positionsRangesGroup.getLayers().push(createIdentGlowLayer());
     positionsRangesGroup.getLayers().push(aircraftPositionsSubGroup);
 
     // Insert at start so they appear at bottom of layer picker (switcher renders in reverse order)
