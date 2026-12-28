@@ -6,6 +6,7 @@ features.js
 flags.js
 formatter.js
 geomag2020.js
+identGlow.js
 layers.js
 markers.js
 pia_info.js

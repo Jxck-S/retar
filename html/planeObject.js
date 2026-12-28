@@ -1810,6 +1810,7 @@ PlaneObject.prototype.updateFeatures = function(redraw) {
 
 PlaneObject.prototype.clearMarker = function() {
     this.markerDrawn = false;
+    removeIdentGlow(this);
     if (this.marker && this.marker.visible) {
         PlaneIconFeatures.removeFeature(this.marker);
         this.marker.visible = false;
@@ -1918,6 +1919,7 @@ PlaneObject.prototype.updateMarker = function(moved) {
         webglFeatures.removeFeature(this.glMarker);
         this.glMarker.visible = false;
     }
+    updateIdentGlow(this);
 };
 
 
